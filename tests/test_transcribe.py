@@ -313,3 +313,44 @@ def test_cliptimestamps_timings(physcisworks_path):
         assert clip["start"] == segment.start
         assert clip["end"] == segment.end
         assert segment.text == transcript
+
+
+def test_batched_initial_prompt_matches_sequential(jfk_path):
+    model = WhisperModel("tiny")
+    pipeline = BatchedInferencePipeline(model=model)
+    audio = decode_audio(jfk_path)
+
+    prompts = []
+    real_model = model.model
+
+    class GenerateSpy:
+        def __getattr__(self, name):
+            return getattr(real_model, name)
+
+        def generate(self, encoder_output, batch_prompts, **kwargs):
+            prompts.append(list(batch_prompts[0]))
+            return real_model.generate(encoder_output, batch_prompts, **kwargs)
+
+    model.model = GenerateSpy()
+
+    for initial_prompt in ["Glossary: Kubernetes.", "  padded prompt  "]:
+        prompts.clear()
+        list(
+            model.transcribe(
+                audio, initial_prompt=initial_prompt, without_timestamps=True
+            )[0]
+        )
+        sequential_prompt = prompts[0]
+
+        prompts.clear()
+        list(
+            pipeline.transcribe(
+                audio,
+                initial_prompt=initial_prompt,
+                without_timestamps=True,
+                vad_filter=False,
+            )[0]
+        )
+        batched_prompt = prompts[0]
+
+        assert batched_prompt == sequential_prompt
