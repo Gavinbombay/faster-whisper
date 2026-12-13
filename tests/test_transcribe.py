@@ -214,6 +214,24 @@ def test_multilingual_transcription(data_dir):
     )
 
 
+def test_batched_multilingual_word_timestamps(physcisworks_path):
+    model = WhisperModel("tiny")
+    pipeline = BatchedInferencePipeline(model)
+
+    def get_words(language):
+        segments, _ = pipeline.transcribe(
+            physcisworks_path,
+            language=language,
+            multilingual=True,
+            word_timestamps=True,
+        )
+        return [(word.word, word.start, word.end) for s in segments for word in s.words]
+
+    # The audio is English, so every chunk is detected as English and the
+    # words must not depend on the initial language.
+    assert get_words("zh") == get_words("en")
+
+
 def test_hotwords(data_dir):
     model = WhisperModel("tiny")
     pipeline = BatchedInferencePipeline(model)

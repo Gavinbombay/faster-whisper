@@ -1,3 +1,4 @@
+import copy
 import itertools
 import json
 import logging
@@ -159,15 +160,35 @@ class BatchedInferencePipeline:
                 ]
             )
         if options.word_timestamps:
-            self.last_speech_timestamp = self.model.add_word_timestamps(
-                segmented_outputs,
-                tokenizer,
-                encoder_output,
-                segment_sizes,
-                options.prepend_punctuations,
-                options.append_punctuations,
-                self.last_speech_timestamp,
-            )
+            # With multilingual=True each chunk can have its own language, which
+            # must be used to align and split its words. Process consecutive runs
+            # of chunks sharing a language so the timestamps stay in order.
+            start = 0
+            for language, run in itertools.groupby(
+                output["language"] for output in outputs
+            ):
+                end = start + len(list(run))
+                if start == 0 and end == len(outputs):
+                    run_encoder_output = encoder_output
+                else:
+                    run_encoder_output = self.model.encode(features[start:end])
+                run_tokenizer = tokenizer
+                if language != tokenizer.language_code:
+                    run_tokenizer = copy.copy(tokenizer)
+                    run_tokenizer.language = tokenizer.tokenizer.token_to_id(
+                        "<|%s|>" % language
+                    )
+                    run_tokenizer.language_code = language
+                self.last_speech_timestamp = self.model.add_word_timestamps(
+                    segmented_outputs[start:end],
+                    run_tokenizer,
+                    run_encoder_output,
+                    segment_sizes[start:end],
+                    options.prepend_punctuations,
+                    options.append_punctuations,
+                    self.last_speech_timestamp,
+                )
+                start = end
 
         return segmented_outputs
 
@@ -209,15 +230,18 @@ class BatchedInferencePipeline:
         encoder_output = self.model.encode(features)
         prompts = [prompt.copy() for _ in range(batch_size)]
 
+        languages = [tokenizer.language_code] * batch_size
         if options.multilingual:
-            language_tokens = [
-                tokenizer.tokenizer.token_to_id(segment_langs[0][0])
+            languages = [
+                segment_langs[0][0][2:-2]
                 for segment_langs in self.model.model.detect_language(encoder_output)
             ]
             language_token_index = prompt.index(tokenizer.language)
 
-            for i, language_token in enumerate(language_tokens):
-                prompts[i][language_token_index] = language_token
+            for i, language in enumerate(languages):
+                prompts[i][language_token_index] = tokenizer.tokenizer.token_to_id(
+                    "<|%s|>" % language
+                )
 
         results = self.model.model.generate(
             encoder_output,
@@ -236,7 +260,7 @@ class BatchedInferencePipeline:
         )
 
         output = []
-        for result in results:
+        for result, language in zip(results, languages):
             # return scores
             seq_len = len(result.sequences_ids[0])
             cum_logprob = result.scores[0] * (seq_len**options.length_penalty)
@@ -246,6 +270,7 @@ class BatchedInferencePipeline:
                     avg_logprob=cum_logprob / (seq_len + 1),
                     no_speech_prob=result.no_speech_prob,
                     tokens=result.sequences_ids[0],
+                    language=language,
                 )
             )
 
