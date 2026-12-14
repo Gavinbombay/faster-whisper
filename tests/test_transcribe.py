@@ -313,3 +313,28 @@ def test_cliptimestamps_timings(physcisworks_path):
         assert clip["start"] == segment.start
         assert clip["end"] == segment.end
         assert segment.text == transcript
+
+
+def test_cliptimestamps_later_clip_starting_at_zero(physcisworks_path):
+    model = WhisperModel("tiny")
+    options = dict(language="en", temperature=0.0, condition_on_previous_text=False)
+
+    expected, _ = model.transcribe(physcisworks_path, clip_timestamps="0,8", **options)
+    expected = [segment.text for segment in expected]
+
+    encode_calls = 0
+    original_encode = model.encode
+
+    def counting_encode(features):
+        nonlocal encode_calls
+        encode_calls += 1
+        return original_encode(features)
+
+    model.encode = counting_encode
+    segments, _ = model.transcribe(
+        physcisworks_path, clip_timestamps="15,25,0,8", **options
+    )
+    segments = list(segments)
+
+    assert encode_calls == 2
+    assert [segment.text for segment in segments if segment.start < 15] == expected

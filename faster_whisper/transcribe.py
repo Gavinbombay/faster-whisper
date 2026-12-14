@@ -1186,6 +1186,8 @@ class WhisperModel:
 
         pbar = tqdm(total=content_duration, unit="seconds", disable=not log_progress)
         last_speech_timestamp = 0.0
+        # A precomputed encoder_output can only match the first window.
+        reuse_encoder_output = encoder_output is not None
         # NOTE: This loop is obscurely flattened to make the diff readable.
         # A later commit should turn this into a simpler nested loop.
         # for seek_clip_start, seek_clip_end in seek_clips:
@@ -1222,8 +1224,9 @@ class WhisperModel:
 
             previous_tokens = all_tokens[prompt_reset_since:]
 
-            if seek > 0 or encoder_output is None:
+            if seek > 0 or not reuse_encoder_output:
                 encoder_output = self.encode(segment)
+            reuse_encoder_output = False
 
             if options.multilingual:
                 results = self.model.detect_language(encoder_output)
